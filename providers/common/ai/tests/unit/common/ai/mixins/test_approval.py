@@ -25,21 +25,26 @@ if not AIRFLOW_V_3_1_PLUS:
 
 from collections.abc import Sequence
 from datetime import timedelta
+from typing import TYPE_CHECKING, Literal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from jinja2 import TemplateError
 from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic_ai.messages import BinaryContent, UserContent
 
 from airflow.providers.common.ai.mixins.approval import (
     LLMApprovalMixin,
 )
 from airflow.providers.common.compat.notifier import BaseNotifier
-from airflow.providers.common.compat.sdk import DAG
+from airflow.providers.common.compat.sdk import DAG, BaseOperator
 from airflow.providers.standard.exceptions import HITLRejectException, HITLTriggerEventError
 
 if AIRFLOW_V_3_3_PLUS:
     from airflow.sdk.exceptions import TaskAwaitingInput
+
+if TYPE_CHECKING:
+    from airflow.sdk.execution_time.hitl import HITLUser
 
 HITL_TRIGGER_PATH = "airflow.providers.standard.triggers.hitl.HITLTrigger"
 UPSERT_HITL_PATH = "airflow.sdk.execution_time.hitl.upsert_hitl_detail"
@@ -66,13 +71,13 @@ class FakeOperator(LLMApprovalMixin):
     def __init__(
         self,
         *,
-        prompt: str = "Summarize this",
+        prompt: str | Sequence[UserContent] = "Summarize this",
         task_id: str = "test_task",
         approval_timeout: timedelta | None = None,
-        on_approval_timeout: str = "fail",
+        on_approval_timeout: Literal["fail", "approve", "reject"] = "fail",
         allow_modifications: bool = False,
         approval_notifiers: Sequence[BaseNotifier] = (),
-        approval_assigned_users: list[dict[str, str]] | None = None,
+        approval_assigned_users: list[HITLUser] | None = None,
     ):
         self.prompt = prompt
         self.task_id = task_id
@@ -84,6 +89,17 @@ class FakeOperator(LLMApprovalMixin):
 
         self.defer = MagicMock()
         self.log = MagicMock()
+
+
+class MinimalOperator(LLMApprovalMixin):
+    """Sets only the attributes the mixin has no default for."""
+
+    def __init__(self):
+        self.prompt = "Summarize this"
+        self.task_id = "test_task"
+        self.approval_timeout = None
+        self.allow_modifications = False
+        self.defer = MagicMock(spec=BaseOperator.defer)
 
 
 @pytest.fixture
@@ -314,6 +330,17 @@ class TestDeferForApproval:
         assert mock_upsert.call_args[1]["assigned_users"] == []
 
     @patch(HITL_TRIGGER_PATH, autospec=True)
+    @patch(UPSERT_HITL_PATH, autospec=True)
+    def test_operator_without_the_optional_attributes_defers(self, mock_upsert, mock_trigger_cls, context):
+        op = MinimalOperator()
+
+        op.defer_for_approval(context, "output")
+
+        assert mock_upsert.call_args[1]["defaults"] is None
+        assert mock_upsert.call_args[1]["assigned_users"] == []
+        op.defer.assert_called_once()
+
+    @patch(HITL_TRIGGER_PATH, autospec=True)
     @patch(UPSERT_HITL_PATH)
     def test_no_modifications_params_empty(self, mock_upsert, mock_trigger_cls, approval_op, context):
         approval_op.defer_for_approval(context, "output")
@@ -321,10 +348,25 @@ class TestDeferForApproval:
         call_kwargs = mock_upsert.call_args[1]
         assert call_kwargs["params"] == {}
 
-    def test_raises_on_non_string_prompt(self, context):
-        op = FakeOperator(prompt=["Describe this:", object()])
-        with pytest.raises(TypeError, match="non-string prompt"):
-            op.defer_for_approval(context, "output")
+    @patch(HITL_TRIGGER_PATH, autospec=True)
+    @patch(UPSERT_HITL_PATH)
+    def test_body_renders_a_sequence_prompt(self, mock_upsert, mock_trigger_cls, context):
+        op = FakeOperator(prompt=["Describe this:", BinaryContent(data=b"\x89PNG", media_type="image/png")])
+
+        op.defer_for_approval(context, "output")
+
+        assert (
+            mock_upsert.call_args[1]["body"]
+            == "```\nPrompt: Describe this:\n[image/png, 4 bytes]\n\noutput\n```"
+        )
+
+    def test_calls_validate_approval_prompt_override(self, context):
+        class StrictOperator(FakeOperator):
+            def validate_approval_prompt(self):
+                raise TypeError("custom prompt check")
+
+        with pytest.raises(TypeError, match="custom prompt check"):
+            StrictOperator().defer_for_approval(context, "output")
 
     @patch(UTCNOW_PATH)
     @patch(HITL_TRIGGER_PATH, autospec=True)

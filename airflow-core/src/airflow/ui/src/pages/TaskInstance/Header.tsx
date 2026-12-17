@@ -35,9 +35,11 @@ import { MarkTaskInstanceAsButton } from "src/components/MarkAs";
 import { NotePreview } from "src/components/NotePreview";
 import { PluginActions } from "src/components/PluginActions";
 import ReactMarkdown from "src/components/ReactMarkdown";
+import { SmoothOperatorButton } from "src/components/SmoothOperator/SmoothOperator";
 import { TeamName } from "src/components/TeamName";
 import Time from "src/components/Time";
 
+import { useHasGridSelection } from "src/context/gridSelection";
 import { usePluginActions } from "src/hooks/usePluginActions";
 import { useShowTeam } from "src/hooks/useShowTeam";
 import { useLoopSummary } from "src/queries/useLoopSummary";
@@ -46,12 +48,29 @@ import { useDurationFormat } from "src/utils";
 
 import { stateReasonDisplay } from "./stateReason";
 
-export const HistoryHeader = ({ taskInstance }: { readonly taskInstance: TaskInstanceHistoryResponse }) => {
+/**
+ * The card when the task instance itself could not be loaded.
+ *
+ * Nothing about the instance is in hand, so the identity comes from the URL.
+ */
+export const HeaderError = ({ error, taskId }: { readonly error?: unknown; readonly taskId: string }) => (
+  <HeaderCard error={error} icon={<MdOutlineTask />} stats={[]} title={taskId} type="taskInstance" />
+);
+
+export const HistoryHeader = ({
+  error,
+  taskInstance,
+}: {
+  readonly error?: unknown;
+  readonly taskInstance: TaskInstanceHistoryResponse;
+}) => {
   const { t: translate } = useTranslation();
 
   return (
     <Box display="flex" flexDirection="column" gap={3}>
       <HeaderCard
+        error={error}
+        errorClosable
         icon={<MdOutlineTask />}
         state={taskInstance.state}
         stats={[
@@ -67,7 +86,15 @@ export const HistoryHeader = ({ taskInstance }: { readonly taskInstance: TaskIns
   );
 };
 
-export const Header = ({ taskInstance }: { readonly taskInstance: TaskInstanceResponse }) => {
+export const Header = ({
+  error,
+  taskInstance,
+}: {
+  readonly error?: unknown;
+  readonly taskInstance: TaskInstanceResponse;
+}) => {
+  // The grid's bulk actions replace these while task instances are selected there.
+  const hasGridSelection = useHasGridSelection();
   const { t: translate } = useTranslation();
   const { formatElapsed, renderDuration } = useDurationFormat();
   const pluginActions = usePluginActions("task_instance");
@@ -96,7 +123,10 @@ export const Header = ({ taskInstance }: { readonly taskInstance: TaskInstanceRe
           {
             label: translate(`taskInstance.stateReasonSummary.${stateReasonDisplayed.titleKey}`, {
               totalTries: taskInstance.max_tries + 1,
-              tryNumber: taskInstance.try_number,
+              // An up_for_retry row is already the next attempt, so the try that failed is the one
+              // before it, as next_retry_datetime counts it on the backend.
+              tryNumber:
+                taskInstance.state === "up_for_retry" ? taskInstance.try_number - 1 : taskInstance.try_number,
             }),
             value: (
               // A reason can run to a whole traceback, so the stat shows its first line and the
@@ -134,11 +164,11 @@ export const Header = ({ taskInstance }: { readonly taskInstance: TaskInstanceRe
         ]),
     { label: translate("startDate"), value: <Time datetime={taskInstance.start_date} /> },
     { label: translate("endDate"), value: <Time datetime={taskInstance.end_date} /> },
-    ...(Boolean(taskInstance.start_date)
+    ...(taskInstance.start_date
       ? [
           {
             label: translate("duration"),
-            value: Boolean(taskInstance.duration)
+            value: taskInstance.duration
               ? renderDuration(taskInstance.duration)
               : formatElapsed(taskInstance.start_date, taskInstance.end_date),
           },
@@ -166,21 +196,33 @@ export const Header = ({ taskInstance }: { readonly taskInstance: TaskInstanceRe
       <HeaderCard
         actions={
           <>
-            <ClearTaskInstanceButton
-              bg="bg"
-              isHotkeyEnabled
-              onOpen={() => setClearOpen(true)}
-              taskInstance={taskInstance}
-              variant="outline"
-            />
-            <MarkTaskInstanceAsButton bg="bg" isHotkeyEnabled taskInstance={taskInstance} variant="outline" />
+            {hasGridSelection ? undefined : (
+              <>
+                <ClearTaskInstanceButton
+                  bg="bg"
+                  isHotkeyEnabled
+                  onOpen={() => setClearOpen(true)}
+                  taskInstance={taskInstance}
+                  variant="outline"
+                />
+                <MarkTaskInstanceAsButton
+                  bg="bg"
+                  isHotkeyEnabled
+                  taskInstance={taskInstance}
+                  variant="outline"
+                />
+              </>
+            )}
             <PluginActions
               {...pluginActions}
               buttonProps={{ bg: "bg", variant: "outline" }}
               entity={{ destination: "task_instance", taskInstance }}
             />
+            <SmoothOperatorButton operatorName={taskInstance.operator_name} taskId={taskInstance.task_id} />
           </>
         }
+        error={error}
+        errorClosable
         icon={<MdOutlineTask />}
         state={taskInstance.state}
         stats={stats}

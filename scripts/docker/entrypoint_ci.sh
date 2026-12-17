@@ -407,20 +407,6 @@ function check_run_tests() {
     fi
 }
 
-function reinstall_shared_distributions() {
-    # The shared distributions under shared/<name>/ are workspace members that are not
-    # transitively required by airflow-core or any provider, so the lowest-direct
-    # `uv sync` above wipes them out from the environment. Re-install them with
-    # --no-deps so that the `airflow_shared.*` namespace used by devel-common test
-    # utils resolves at test collection time without disturbing the lowest-direct
-    # resolution that was just applied.
-    echo
-    echo "${COLOR_BLUE}Re-installing shared distributions (airflow_shared.*) after uv sync${COLOR_RESET}"
-    echo
-    # shellcheck disable=SC2046
-    uv pip install --no-deps $(ls -d /opt/airflow/shared/*/)
-}
-
 # Providers whose `uv sync --all-extras` (run below by check_force_lowest_dependencies)
 # needs additional native build prerequisites installed at test time rather than baked
 # into the base CI image. Each listed provider must ship a declarative manifest at
@@ -466,6 +452,8 @@ function check_force_lowest_dependencies() {
         local provider_id
         # shellcheck disable=SC2001
         provider_id=$(echo "${TEST_TYPE}" | sed 's/Providers\[\(.*\)\]/\1/')
+        # A split provider's test type names one part of its tests: Providers[<id>:<part>]
+        provider_id=${provider_id%%:*}
         echo
         echo "${COLOR_BLUE}Forcing dependencies to lowest versions for provider: ${provider_id}${COLOR_RESET}"
         echo
@@ -511,7 +499,6 @@ function check_force_lowest_dependencies() {
         uv sync --resolution lowest-direct --no-binary-package lxml --no-binary-package xmlsec --all-extras \
             --no-python-downloads --no-managed-python
     fi
-    reinstall_shared_distributions
 }
 
 function check_airflow_python_client_installation() {
@@ -549,7 +536,9 @@ function start_api_server_with_examples(){
     export AIRFLOW__API__EXPOSE_CONFIG=True
     airflow dags reserialize
     echo "Example dags parsing finished"
-    if airflow config get-value core auth_manager | grep -q "FabAuthManager"; then
+    # Not grep -q: at DEBUG level the command still logs to stdout after the match, and with pipefail
+    # its broken pipe would fail the check.
+    if airflow config get-value core auth_manager | grep "FabAuthManager" >/dev/null; then
         echo "Create admin user"
         airflow users create -u admin -p admin -f Thor -l Administrator -r Admin -e admin@email.domain || true
         echo "Admin user created"

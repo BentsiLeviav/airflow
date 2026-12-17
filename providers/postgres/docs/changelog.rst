@@ -27,6 +27,31 @@
 Changelog
 ---------
 
+.. note::
+
+   ``PostgresHook.bulk_load`` and ``PostgresHook.bulk_dump`` now quote the table name they put into
+   the ``COPY`` statement, as ``MySqlHook`` does. A plain or schema-qualified table name works as before,
+   as does a table name followed by a column list, such as ``my_table (a, b)``, and, for ``bulk_dump``,
+   a parenthesized query such as ``(SELECT a FROM my_table)``. Any other value is now used as one quoted
+   table name instead of being inserted into the statement as it is.
+
+7.1.2
+.....
+
+Bug Fixes
+~~~~~~~~~
+
+* ``Cache the dialect on PostgresHook (#75656)``
+
+Misc
+~~~~
+
+* ``Remove unused Postgres cursor name generator (#75786)``
+
+.. Below changes are excluded from the changelog. Move them to
+   appropriate section above if needed. Do not delete the lines(!):
+   * ``[main] Upgrade important CI environment (#76278)``
+
 7.1.1
 .....
 

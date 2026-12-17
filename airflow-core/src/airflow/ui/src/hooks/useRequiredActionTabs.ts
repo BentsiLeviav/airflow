@@ -23,6 +23,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { useTaskInstanceServiceGetHitlDetails } from "openapi/queries";
 
+import { isHITLPending } from "src/utils/hitl";
+
 export type HITLQueryParams = {
   dagId: string;
   dagRunId?: string;
@@ -65,7 +67,7 @@ export const useRequiredActionTabs = (
     redirectPath = `/dags/${dagId}/runs/${dagRunId}`;
   } else if (Boolean(dagId) && Boolean(taskIdPattern)) {
     redirectPath = `/dags/${dagId}/tasks/group/${taskIdPattern}`;
-  } else if (Boolean(dagId)) {
+  } else if (dagId) {
     redirectPath = `/dags/${dagId}`;
   } else {
     // Fallback: remove /required_actions from current path
@@ -97,9 +99,7 @@ export const useRequiredActionTabs = (
   const hasHitlData = enabled && (hitlData?.total_entries ?? 0) > 0;
   const pendingActionsCount =
     hitlData?.hitl_details.filter(
-      (hitl) =>
-        (hitl.task_instance.state === "deferred" || hitl.task_instance.state === "awaiting_input") &&
-        !hitl.response_received,
+      (hitl) => isHITLPending(hitl.task_instance.state) && !hitl.response_received,
     ).length ?? 0;
 
   const processedTabs = tabs

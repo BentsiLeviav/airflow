@@ -138,22 +138,23 @@ private fun serializeTask(
   if (trigger != null) {
     writeTriggerDagRun(data, trigger)
   } else {
-    data["task_type"] = def.definition.simpleName
-    data["_task_module"] = def.definition.packageName
-    data["language"] = "java"
+    data["task_type"] = JAVA_TASK_TYPE
+    data["_task_module"] = JAVA_TASK_MODULE
+    data["language"] = JAVA_LANGUAGE
     // Python's operator serializer always emits template_fields (its list
     // value never matches the tuple default it is compared against), so it
     // is unconditional here too. Java tasks have no template fields.
     data["template_fields"] = emptyList<Any?>()
-    // What marks a task whose arguments Airflow resolves per instance for a
-    // runtime outside Python, as `@task.stub` does on the Python side.
-    // `get_arg_bindings` reads nothing without it.
-    data["is_stub"] = true
     argBindings(taskId, def)?.let { data["_arg_bindings"] = it }
   }
+  // The Java runtime runs every task of a Java Dag, a trigger task included, so
+  // every one of them is a stub. is_stub marks a task whose arguments Airflow
+  // resolves per instance for a runtime outside Python, as `@task.stub` does on
+  // the Python side. `get_arg_bindings` reads nothing without it.
+  data["is_stub"] = true
   // Lets NotPreviouslySkippedDep re-skip a cleared downstream, as Python's SkipMixin does.
   if (def.decider != null) data["_can_skip_downstream"] = true
-  // A trigger task takes the Dag's queue too, because the Java runtime runs it.
+  // The worker picks a runtime by queue, so a trigger task takes the Dag's queue too.
   val config =
     if (dagQueue == null || "queue" in def.configValues) def.configValues else def.configValues + ("queue" to dagQueue)
   // Emit only config entries that differ from their schema default, mirroring
@@ -175,6 +176,12 @@ private fun serializeTask(
     "__var" to data,
   )
 }
+
+// Fixed operator identity for every Java task, as the Go and TypeScript SDKs write.
+// Airflow never imports _task_module; it names the coordinator that runs the task.
+private const val JAVA_TASK_TYPE = "JavaOperator"
+private const val JAVA_TASK_MODULE = "airflow.sdk.coordinators.java"
+private const val JAVA_LANGUAGE = "java"
 
 /** What Python's serializer writes for a `TriggerDagRunOperator`. */
 private const val TRIGGER_TASK_TYPE = "TriggerDagRunOperator"
